@@ -12,12 +12,6 @@ on:
         required: true
         type: string
         description: "Target Environment"
-    
-    # 2. SECRETS (The Keys)
-    # CRITICAL: This must be indented exactly like 'inputs' above
-    secrets:
-      api_token:
-        required: true
 
 jobs:
   security-audit:
