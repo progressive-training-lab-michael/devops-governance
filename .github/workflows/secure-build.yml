@@ -2,6 +2,7 @@ name: "Secure Enterprise Build"
 
 on:
   workflow_call:
+    # 1. INPUTS (The Data)
     inputs:
       node-version:
         required: true
@@ -11,6 +12,9 @@ on:
         required: true
         type: string
         description: "Target Environment"
+    
+    # 2. SECRETS (The Keys)
+    # CRITICAL: This must be indented exactly like 'inputs' above
     secrets:
       api_token:
         required: true
@@ -39,4 +43,3 @@ jobs:
       - name: Build Application
         run: |
           echo "Simulating build for Node ${{ inputs.node-version }}..."
-          # This is where 'npm install' would normally go
