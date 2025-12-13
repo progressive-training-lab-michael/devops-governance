@@ -1,0 +1,123 @@
+name: Production CI Pipeline
+
+# 1. Triggers (WHEN)
+# We want this to run on PRs (to block bad code) AND on push to main (to audit).
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+# 2. Environment Variables
+# Define global vars here to avoid magic strings later.
+env:
+  NODE_VERSION: '18.x'
+  IMAGE_NAME: my-org/payment-service
+
+jobs:
+  # JOB 1: Integrity Check (Linting & Formatting)
+  # This is fast. If this fails, don't bother running expensive tests.
+  quality-check:
+    name: Lint & Format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4 # Always use specific versions (v4) for stability
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm' # SENIOR TIP: Native caching speeds up installs significantly
+
+      - name: Install Dependencies
+        run: npm ci # 'ci' is stricter than 'install' - perfect for pipelines
+
+      - name: Run Linter
+        run: npm run lint
+
+  # JOB 2: Security Audit
+  # Runs in parallel with quality-check.
+  security-scan:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Audit Dependencies
+        # Fails if any critical vulnerabilities are found in node_modules
+        run: npm audit --audit-level=critical
+
+  # JOB 3: Testing
+  # We make this job depend on the previous ones passing to save compute credits.
+  unit-tests:
+    name: Run Unit Tests
+    needs: [quality-check, security-scan] # Wait for lint & security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Tests
+        run: npm test
+
+  build-and-deploy:
+    name: Build Docker & Push
+    # SENIOR TIP: Only run this on 'main'. We don't deploy PRs to production automatically.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit-tests] # Strictly wait for tests to pass!
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # 1. Set up Docker Buildx (The modern builder for Docker)
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 2. Authenticate with Registry
+      # We use secrets injected from GitHub Settings
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # 3. Extract Metadata (Tags and Labels)
+      # This helper action automatically generates tags based on git context
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=long  # Tag with full commit SHA (e.g., payment-service:sha-5f4a2b...)
+            type=raw,value=latest # Also update the 'latest' tag
+
+      # 4. Build and Push
+      # This builds the image and pushes it in one step.
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true # Actually push to the registry
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha # Use GitHub Actions cache to speed up builds
+          cache-to: type=gha,mode=max
